@@ -24,7 +24,7 @@ See 'SpecialDiff'.
 -}
 data DiffError a where
   -- | All we can say is that the values being compared are not equal.
-  TopLevelNotEqual :: DiffError a
+  TopLevelNotEqual :: a -> a -> DiffError a
   -- | We've identified a diff at a certain constructor or field
   Nested :: DiffErrorNested (Code a) -> DiffError a
   -- | Special case for special cases
@@ -128,9 +128,9 @@ data Doc = Doc
 ------------------------------------------------------------
 -- Instance madness
 
-deriving instance (Show (DiffError a))
+deriving instance (Show a, All2 Show (Code a)) => (Show (DiffError a))
 
-deriving instance (Eq (DiffError a))
+deriving instance (Eq a, All2 Eq (Code a)) => (Eq (DiffError a))
 
 eqPair :: (f a -> f a -> Bool) -> (g a -> g a -> Bool) -> (f :*: g) a -> (f :*: g) a -> Bool
 eqPair onF onG (f1 :*: g1) (f2 :*: g2) =
@@ -143,15 +143,15 @@ showsPair onF onG d (fa :*: ga) =
       . showString " :*: "
       . onG 5 ga
 
-instance Eq (DiffAtField xss) where
+instance All2 Eq xss => Eq (DiffAtField xss) where
   DiffAtField mss == DiffAtField nss =
-    eqNS (eqPair eqConstructorInfo (eqNS (==))) mss nss
+    ceqNS (Proxy @(All Eq)) (eqPair eqConstructorInfo (ceqNS (Proxy @Eq) (==))) mss nss
 
-instance Show (DiffAtField xss) where
+instance All2 Show xss => Show (DiffAtField xss) where
   showsPrec d (DiffAtField ns) =
     showParen (d > 10) $
       showString "DiffAtField "
-        . showsNS (showsPair showsConstructorInfo (showsNS showsPrec)) 11 ns
+        . cshowsNS (Proxy @(All Show)) (showsPair showsConstructorInfo (cshowsNS (Proxy @Show) showsPrec)) 11 ns
 
 eqNP :: forall f xs. (SListI xs) => (forall x. f x -> f x -> Bool) -> NP f xs -> NP f xs -> Bool
 eqNP eq l r = and $ collapse_NP $ liftA2_NP (\x y -> K (eq x y)) l r
@@ -168,10 +168,22 @@ showsNP s d ns = go d ns
 eqNS :: forall f xs. (forall x. f x -> f x -> Bool) -> NS f xs -> NS f xs -> Bool
 eqNS eq = compare_NS False eq False
 
+ceqNS :: forall f xs c. All c xs => Proxy c -> (forall x. c x => f x -> f x -> Bool) -> NS f xs -> NS f xs -> Bool
+ceqNS pxy eq = ccompare_NS pxy False eq False
+
 showsNS :: forall f xs. (forall x. Int -> f x -> ShowS) -> Int -> NS f xs -> ShowS
 showsNS s = go
   where
     go :: forall ys. Int -> NS f ys -> ShowS
+    go d =
+      showParen (d > 10) . \case
+        Z z -> showString "Z " . s 11 z
+        S zs -> showString "S " . go 11 zs
+
+cshowsNS :: forall f xs c. (All c xs) => Proxy c -> (forall x. c x => Int -> f x -> ShowS) -> Int -> NS f xs -> ShowS
+cshowsNS _ s = go
+  where
+    go :: forall ys. (All c ys) => Int -> NS f ys -> ShowS
     go d =
       showParen (d > 10) . \case
         Z z -> showString "Z " . s 11 z
@@ -205,13 +217,13 @@ showsConstructorInfo d =
         . showString " "
         . showsNP showsPrec 11 fields
 
-instance Eq (DiffErrorNested xss) where
+instance All2 Eq xss => Eq (DiffErrorNested xss) where
   WrongConstructor l1 r1 == WrongConstructor l2 r2 =
     eqNS eqConstructorInfo l1 l2 && eqNS eqConstructorInfo r1 r2
   FieldMismatch al1 == FieldMismatch al2 = al1 == al2
   _ == _ = False
 
-instance Show (DiffErrorNested xss) where
+instance All2 Show xss => Show (DiffErrorNested xss) where
   showsPrec d = \case
     WrongConstructor l r ->
       showParen (d > 10) $
